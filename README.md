@@ -51,6 +51,8 @@ The free Supabase email sender is limited to a few emails an hour. For real use,
 3. Add the two environment variables (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`).
 4. Deploy. Add your custom domain under *Settings → Domains* if you like, then put that address in Supabase's Site URL and Redirect URLs (step 2.4).
 
+If the repo belongs to a GitHub organization, Vercel's free Hobby plan only deploys it when the repo is public. A repo connected after its last push won't build until the next push, or until you choose *Create Deployment* for `main`.
+
 To install it: on iPhone, open the site in Safari → Share → *Add to Home Screen*. On Android/Chrome/Edge, use *Install app* in the menu.
 
 ## 4. Tests
