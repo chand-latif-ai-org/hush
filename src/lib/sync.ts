@@ -9,7 +9,7 @@
 //   version in document_versions. Text is never silently thrown away.
 
 import type { RealtimeChannel } from "@supabase/supabase-js";
-import { db, getMeta, nowIso, setMeta, uuid, type Doc, type Settings, type Version } from "./db";
+import { db, DEFAULT_CATEGORIES, DEFAULT_CATEGORY, getMeta, nowIso, setMeta, uuid, type Doc, type Settings, type Version } from "./db";
 import { supabase, supabaseConfigured } from "./supabase";
 
 export type SyncState = "synced" | "saving" | "offline" | "error";
@@ -104,7 +104,7 @@ export async function syncNow(): Promise<void> {
 type RemoteDoc = Omit<Doc, "dirty" | "base_server_updated_at"> & { server_updated_at: string };
 
 const REMOTE_FIELDS =
-  "id,user_id,title,title_is_manual,content,tags,status,pinned,is_locked,encrypted_content,word_count,created_at,updated_at,deleted_at,server_updated_at";
+  "id,user_id,title,title_is_manual,content,tags,category,status,pinned,is_locked,encrypted_content,word_count,created_at,updated_at,deleted_at,server_updated_at";
 
 function toRemote(d: Doc) {
   return {
@@ -114,6 +114,7 @@ function toRemote(d: Doc) {
     title_is_manual: d.title_is_manual,
     content: d.is_locked ? "" : d.content,
     tags: d.tags,
+    category: d.category || DEFAULT_CATEGORY,
     status: d.status,
     pinned: d.pinned,
     is_locked: d.is_locked,
@@ -127,7 +128,7 @@ function toRemote(d: Doc) {
 
 function fromRemote(r: RemoteDoc): Doc {
   const { server_updated_at, ...rest } = r;
-  return { ...rest, tags: r.tags ?? [], dirty: 0, base_server_updated_at: server_updated_at };
+  return { ...rest, tags: r.tags ?? [], category: r.category || DEFAULT_CATEGORY, dirty: 0, base_server_updated_at: server_updated_at };
 }
 
 const bodyOf = (d: Pick<Doc, "is_locked" | "content" | "encrypted_content">) =>
@@ -412,7 +413,7 @@ async function pullSettings(uid: string) {
   if (local?.dirty) return;
   const { data, error } = await supabase().from("user_settings").select("*").eq("user_id", uid).maybeSingle();
   if (error) throw error;
-  if (data) await db().settings.put({ ...(data as Omit<Settings, "dirty">), line_height: Number(data.line_height), dirty: 0 });
+  if (data) await db().settings.put({ ...(data as Omit<Settings, "dirty">), line_height: Number(data.line_height), categories: Array.isArray(data.categories) && data.categories.length ? data.categories : [...DEFAULT_CATEGORIES], dirty: 0 });
 }
 
 /** Fetch the server's versions of one document into IndexedDB (history panel). */

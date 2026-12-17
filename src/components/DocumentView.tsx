@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { db, type Doc, type Status } from "@/lib/db";
+import { db, DEFAULT_CATEGORY, type Doc, type Status } from "@/lib/db";
 import { saveText, snapshot, trashDoc, updateDoc } from "@/lib/store";
 import { countChars, countWords, readingMinutes } from "@/lib/text";
 import { encryptText } from "@/lib/crypto";
@@ -17,6 +17,7 @@ import { CaptionSheet } from "./CaptionSheet";
 import { SlidesSheet } from "./SlidesSheet";
 import { SyncIndicator } from "./SyncIndicator";
 import { useApp } from "./AppProvider";
+import { useCategories } from "./Library";
 
 const SAVE_DEBOUNCE = 500;
 const AUTO_SNAPSHOT_ACTIVE_MS = 10 * 60 * 1000;
@@ -412,6 +413,7 @@ function DocMenu({
 }) {
   const [title, setTitle] = useState(doc.title_is_manual ? doc.title : "");
   const [tags, setTags] = useState(doc.tags.join(", "));
+  const categories = useCategories(doc.user_id);
   useEffect(() => {
     if (open) {
       setTitle(doc.title_is_manual ? doc.title : "");
@@ -452,6 +454,16 @@ function DocMenu({
           <label className="block space-y-1">
             <span className="label">Tags</span>
             <input className="input" value={tags} onChange={(e) => setTags(e.target.value)} onBlur={saveMeta} placeholder="poems, drafts" />
+          </label>
+          <label className="block space-y-1">
+            <span className="label">Category</span>
+            <select className="input" value={doc.category || DEFAULT_CATEGORY} onChange={(e) => updateDoc(doc.id, { category: e.target.value })}>
+              {(categories.includes(doc.category || DEFAULT_CATEGORY) ? categories : [doc.category || DEFAULT_CATEGORY, ...categories]).map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
           </label>
           <div className="space-y-1">
             <span className="label">Status</span>

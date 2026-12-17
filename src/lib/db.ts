@@ -10,6 +10,8 @@ export interface Doc {
   /** Plain Markdown. Empty for locked documents (their text lives only in encrypted_content). */
   content: string;
   tags: string[];
+  /** One category per piece, e.g. Writing, Notes, Journal. */
+  category: string;
   status: Status;
   pinned: boolean;
   is_locked: boolean;
@@ -56,6 +58,8 @@ export interface Settings {
   line_width: number;
   daily_word_goal: number;
   signature: string;
+  /** The user's category list, in their order. Pieces may also carry categories not listed here. */
+  categories: string[];
   pin_hash: string | null;
   pin_salt: string | null;
   updated_at: string;
@@ -66,6 +70,9 @@ export interface Meta {
   key: string;
   value: string;
 }
+
+export const DEFAULT_CATEGORY = "Writing";
+export const DEFAULT_CATEGORIES = ["Writing", "Notes"];
 
 class HushDB extends Dexie {
   documents!: Table<Doc, string>;
@@ -83,6 +90,16 @@ class HushDB extends Dexie {
       settings: "user_id, dirty",
       meta: "key",
     });
+    this.version(2)
+      .stores({})
+      .upgrade(async (tx) => {
+        await tx.table("documents").toCollection().modify((d: Doc) => {
+          if (!d.category) d.category = DEFAULT_CATEGORY;
+        });
+        await tx.table("settings").toCollection().modify((st: Settings) => {
+          if (!Array.isArray(st.categories) || st.categories.length === 0) st.categories = [...DEFAULT_CATEGORIES];
+        });
+      });
   }
 }
 
@@ -106,6 +123,7 @@ export const DEFAULT_SETTINGS: Omit<Settings, "user_id" | "updated_at" | "dirty"
   line_width: 68,
   daily_word_goal: 500,
   signature: "",
+  categories: [...DEFAULT_CATEGORIES],
   pin_hash: null,
   pin_salt: null,
 };

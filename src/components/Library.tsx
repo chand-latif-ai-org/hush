@@ -2,10 +2,11 @@
 import { forwardRef, useMemo, useState } from "react";
 import Link from "next/link";
 import { useLiveQuery } from "dexie-react-hooks";
-import { db, type Doc, type Status } from "@/lib/db";
-import { purgeDoc, restoreDoc, sortDocs, updateDoc } from "@/lib/store";
+import { db, DEFAULT_CATEGORIES, DEFAULT_CATEGORY, type Doc, type Status } from "@/lib/db";
+import { addCategory, deleteCategory, purgeDoc, renameCategory, restoreDoc, sortDocs, updateDoc } from "@/lib/store";
+import { useApp } from "./AppProvider";
 import { previewOf } from "@/lib/text";
-import { Icon } from "./Sheet";
+import { Icon, Sheet } from "./Sheet";
 import { SyncIndicator } from "./SyncIndicator";
 import { StreakSummary } from "./Streaks";
 
@@ -16,7 +17,32 @@ interface Props {
   onNew: () => void;
   onClose?: () => void;
   mobile?: boolean;
+  category: string;
+  setCategory: (c: string) => void;
 }
+
+const catOf = (d: Pick<Doc, "category">) => d.category || DEFAULT_CATEGORY;
+
+/** The user's categories in their order, plus any that only pieces carry (e.g. from another device). */
+export function useCategories(userId: string): string[] {
+  const { settings } = useApp();
+  const used = useLiveQuery(
+    async () => [...new Set((await db().documents.where("user_id").equals(userId).toArray()).filter((d) => !d.deleted_at).map(catOf))],
+    [userId],
+  );
+  return useMemo(() => {
+    const list = settings?.categories?.length ? [...settings.categories] : [...DEFAULT_CATEGORIES];
+    for (const c of used ?? []) if (!list.includes(c)) list.push(c);
+    return list;
+  }, [settings?.categories, used]);
+}
+
+const STATUS_CHIPS: { value: Status | "all"; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "idea", label: "Ideas" },
+  { value: "draft", label: "Drafts" },
+  { value: "finished", label: "Finished" },
+];
 
 function fmtDate(iso: string) {
   const d = new Date(iso);
@@ -28,7 +54,7 @@ function fmtDate(iso: string) {
 }
 
 export const Library = forwardRef<HTMLInputElement, Props>(function Library(
-  { userId, currentId, onOpen, onNew, onClose, mobile },
+  { userId, currentId, onOpen, onNew, onClose, mobile, category, setCategory },
   searchRef,
 ) {
   const docs = useLiveQuery(() => db().documents.where("user_id").equals(userId).toArray(), [userId]) ?? [];
@@ -37,6 +63,10 @@ export const Library = forwardRef<HTMLInputElement, Props>(function Library(
   const [tag, setTag] = useState<string>("all");
   const [sort, setSort] = useState<"edited" | "created" | "title">("edited");
   const [trash, setTrash] = useState(false);
+  const [editCats, setEditCats] = useState(false);
+  const categories = useCategories(userId);
+  // If the category being viewed was renamed or deleted elsewhere, fall back to All.
+  const viewing = category === "all" || categories.includes(category) ? category : "all";
 
   const allTags = useMemo(() => [...new Set(docs.flatMap((d) => d.tags))].sort(), [docs]);
 
@@ -44,6 +74,7 @@ export const Library = forwardRef<HTMLInputElement, Props>(function Library(
     const needle = q.trim().toLowerCase();
     const list = docs.filter((d) => {
       if (trash ? !d.deleted_at : d.deleted_at) return false;
+      if (!trash && viewing !== "all" && catOf(d) !== viewing) return false;
       if (status !== "all" && d.status !== status) return false;
       if (tag !== "all" && !d.tags.includes(tag)) return false;
       if (needle) {
@@ -55,7 +86,14 @@ export const Library = forwardRef<HTMLInputElement, Props>(function Library(
       return true;
     });
     return sortDocs(list, sort);
-  }, [docs, q, status, tag, sort, trash]);
+  }, [docs, q, status, tag, sort, trash, viewing]);
+
+  const counts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const d of docs) if (!d.deleted_at) m.set(catOf(d), (m.get(catOf(d)) ?? 0) + 1);
+    return m;
+  }, [docs]);
+  const liveCount = docs.filter((d) => !d.deleted_at).length;
 
   const onThisDay = useMemo(() => {
     const now = new Date();
@@ -76,7 +114,29 @@ export const Library = forwardRef<HTMLInputElement, Props>(function Library(
             <Icon name="sidebar" />
           </button>
         )}
-        <h2 className="flex-1 px-1 text-sm font-medium">{trash ? "Trash" : "Library"}</h2>
+        {trash ? (
+          <h2 className="flex-1 px-1 text-sm font-medium">Trash</h2>
+        ) : (
+          <div className="flex-1 min-w-0">
+            <select
+              aria-label="Category"
+              className="max-w-full truncate rounded-lg bg-transparent px-1 py-0.5 text-sm font-medium hover:bg-[var(--surface)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              value={viewing}
+              onChange={(e) => {
+                if (e.target.value === "__edit") setEditCats(true);
+                else setCategory(e.target.value);
+              }}
+            >
+              <option value="all">All categories ({liveCount})</option>
+              {categories.map((c) => (
+                <option key={c} value={c}>
+                  {c} ({counts.get(c) ?? 0})
+                </option>
+              ))}
+              <option value="__edit">Add or edit categories…</option>
+            </select>
+          </div>
+        )}
         <SyncIndicator />
         <Link href="/stats" className="btn-icon" aria-label="Streaks and goals">
           <Icon name="chart" />
@@ -107,13 +167,20 @@ export const Library = forwardRef<HTMLInputElement, Props>(function Library(
             }}
           />
         </label>
+        <div className="flex gap-1 overflow-x-auto text-xs" role="radiogroup" aria-label="Status">
+          {STATUS_CHIPS.map((c) => (
+            <button
+              key={c.value}
+              role="radio"
+              aria-checked={status === c.value}
+              onClick={() => setStatus(c.value)}
+              className={`shrink-0 rounded-full border px-2.5 py-1 transition-colors ${status === c.value ? "border-[var(--accent)] text-[var(--accent)]" : "border-[var(--line)] text-[var(--muted)] hover:text-[var(--fg)]"}`}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
         <div className="flex gap-1.5 text-xs">
-          <select aria-label="Filter by status" className="input !w-auto !py-1 !px-2 text-xs" value={status} onChange={(e) => setStatus(e.target.value as Status | "all")}>
-            <option value="all">All</option>
-            <option value="idea">Ideas</option>
-            <option value="draft">Drafts</option>
-            <option value="finished">Finished</option>
-          </select>
           {allTags.length > 0 && (
             <select aria-label="Filter by tag" className="input !w-auto !py-1 !px-2 text-xs" value={tag} onChange={(e) => setTag(e.target.value)}>
               <option value="all">Any tag</option>
@@ -157,13 +224,23 @@ export const Library = forwardRef<HTMLInputElement, Props>(function Library(
       <ul className="mt-2 flex-1 overflow-y-auto px-2 pb-28" aria-label="Documents">
         {shown.length === 0 && (
           <li className="px-3 py-10 text-center text-sm text-[var(--muted)]">
-            {trash ? "Trash is empty." : q ? "Nothing matches that search." : "No documents yet."}
+            {trash ? "Trash is empty." : q ? "Nothing matches that search." : viewing !== "all" || status !== "all" ? "Nothing here yet." : "No documents yet."}
           </li>
         )}
         {shown.map((d) => (
-          <DocRow key={d.id} d={d} active={d.id === currentId} trash={trash} onOpen={onOpen} />
+          <DocRow key={d.id} d={d} active={d.id === currentId} trash={trash} onOpen={onOpen} showCategory={viewing === "all"} />
         ))}
       </ul>
+
+      <CategoryEditor
+        open={editCats}
+        onClose={() => setEditCats(false)}
+        userId={userId}
+        categories={categories}
+        counts={counts}
+        viewing={viewing}
+        setViewing={setCategory}
+      />
 
       <div className="border-t border-[var(--line)] px-3 py-2 text-xs">
         <button className="btn !px-2 !py-1 text-[var(--muted)]" onClick={() => setTrash((v) => !v)}>
@@ -175,7 +252,19 @@ export const Library = forwardRef<HTMLInputElement, Props>(function Library(
   );
 });
 
-function DocRow({ d, active, trash, onOpen }: { d: Doc; active: boolean; trash: boolean; onOpen: (id: string) => void }) {
+function DocRow({
+  d,
+  active,
+  trash,
+  onOpen,
+  showCategory,
+}: {
+  d: Doc;
+  active: boolean;
+  trash: boolean;
+  onOpen: (id: string) => void;
+  showCategory: boolean;
+}) {
   const preview = d.is_locked ? "Locked" : previewOf(d.content, 110);
   return (
     <li className="group relative">
@@ -193,6 +282,7 @@ function DocRow({ d, active, trash, onOpen }: { d: Doc; active: boolean; trash: 
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[0.72rem] text-[var(--muted)]">
           <span>{fmtDate(d.updated_at)}</span>
           <span>· {d.word_count.toLocaleString()} words</span>
+          {showCategory && <span className="chip">{catOf(d)}</span>}
           <span className={`chip badge-${d.status}`}>{d.status}</span>
           {d.tags.slice(0, 3).map((t) => (
             <span key={t}>#{t}</span>
@@ -223,6 +313,117 @@ function DocRow({ d, active, trash, onOpen }: { d: Doc; active: boolean; trash: 
           <Icon name="pin" size={14} />
         </button>
       )}
+    </li>
+  );
+}
+
+function CategoryEditor({
+  open,
+  onClose,
+  userId,
+  categories,
+  counts,
+  viewing,
+  setViewing,
+}: {
+  open: boolean;
+  onClose: () => void;
+  userId: string;
+  categories: string[];
+  counts: Map<string, number>;
+  viewing: string;
+  setViewing: (c: string) => void;
+}) {
+  const [name, setName] = useState("");
+
+  const add = async () => {
+    const n = await addCategory(userId, name);
+    if (n) {
+      setName("");
+      setViewing(n);
+    }
+  };
+
+  return (
+    <Sheet open={open} onClose={onClose} title="Categories">
+      <div className="space-y-4">
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void add();
+          }}
+        >
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="New category, e.g. Journal" maxLength={40} />
+          <button className="btn border border-[var(--line)] shrink-0" type="submit" disabled={!name.trim()}>
+            Add
+          </button>
+        </form>
+        <ul className="space-y-2" aria-label="Your categories">
+          {categories.map((c) => (
+            <CategoryRow
+              key={c}
+              name={c}
+              count={counts.get(c) ?? 0}
+              canDelete={categories.length > 1}
+              onRename={async (to) => {
+                const n = await renameCategory(userId, c, to);
+                if (n && viewing === c) setViewing(n);
+              }}
+              onDelete={async () => {
+                const moveTo = categories.find((x) => x !== c) ?? DEFAULT_CATEGORY;
+                const n = counts.get(c) ?? 0;
+                const msg = n
+                  ? `Delete “${c}”? Its ${n} ${n === 1 ? "piece moves" : "pieces move"} to “${moveTo}”. Nothing is deleted.`
+                  : `Delete “${c}”?`;
+                if (!confirm(msg)) return;
+                await deleteCategory(userId, c, moveTo);
+                if (viewing === c) setViewing("all");
+              }}
+            />
+          ))}
+        </ul>
+        <p className="text-xs text-[var(--muted)]">Renaming moves its pieces with it. Deleting a category never deletes your writing.</p>
+      </div>
+    </Sheet>
+  );
+}
+
+function CategoryRow({
+  name,
+  count,
+  canDelete,
+  onRename,
+  onDelete,
+}: {
+  name: string;
+  count: number;
+  canDelete: boolean;
+  onRename: (to: string) => void | Promise<void>;
+  onDelete: () => void | Promise<void>;
+}) {
+  const [value, setValue] = useState(name);
+  const commit = () => {
+    if (value.trim() && value.trim() !== name) void onRename(value);
+    else setValue(name);
+  };
+  return (
+    <li className="flex items-center gap-2">
+      <input
+        className="input !py-1.5"
+        aria-label={`Rename ${name}`}
+        value={value}
+        maxLength={40}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        }}
+      />
+      <span className="w-8 shrink-0 text-right text-xs text-[var(--muted)]">{count}</span>
+      <button className="btn-icon text-[var(--danger)] disabled:opacity-30" onClick={() => void onDelete()} disabled={!canDelete} aria-label={`Delete ${name}`}>
+        <Icon name="trash" size={14} />
+      </button>
     </li>
   );
 }

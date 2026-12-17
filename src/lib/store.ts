@@ -2,11 +2,11 @@
 // Local-first document operations. Everything writes to IndexedDB first and
 // then asks the sync engine to push in the background. Nothing here waits on the network.
 
-import { db, nowIso, uuid, type Doc, type Status, type Version } from "./db";
+import { db, DEFAULT_CATEGORIES, DEFAULT_CATEGORY, nowIso, uuid, type Doc, type Status, type Version } from "./db";
 import { countWords, deriveTitle, localDate } from "./text";
 import { requestSync } from "./sync";
 
-export async function createDoc(userId: string, content = ""): Promise<Doc> {
+export async function createDoc(userId: string, content = "", category = DEFAULT_CATEGORY): Promise<Doc> {
   const now = nowIso();
   const doc: Doc = {
     id: uuid(),
@@ -15,6 +15,7 @@ export async function createDoc(userId: string, content = ""): Promise<Doc> {
     title_is_manual: false,
     content,
     tags: [],
+    category: category || DEFAULT_CATEGORY,
     status: "draft",
     pinned: false,
     is_locked: false,
@@ -70,7 +71,7 @@ async function addWords(userId: string, delta: number) {
   else await db().stats.put({ key, user_id: userId, date, words: Math.max(0, delta), pending: delta });
 }
 
-export async function updateDoc(id: string, patch: Partial<Pick<Doc, "title" | "title_is_manual" | "tags" | "status" | "pinned">>) {
+export async function updateDoc(id: string, patch: Partial<Pick<Doc, "title" | "title_is_manual" | "tags" | "category" | "status" | "pinned">>) {
   const doc = await db().documents.get(id);
   if (!doc) return;
   const next: Partial<Doc> = { ...patch, dirty: 1 };
@@ -150,4 +151,64 @@ export function sortDocs(docs: Doc[], sort: "edited" | "created" | "title"): Doc
     return b.updated_at.localeCompare(a.updated_at);
   });
   return by;
+}
+
+// ------------------------------------------------------------------
+// Categories
+// ------------------------------------------------------------------
+
+export const cleanCategory = (name: string) => name.trim().replace(/\s+/g, " ").slice(0, 40);
+
+async function saveCategories(userId: string, list: string[]) {
+  await db().settings.update(userId, { categories: list, updated_at: nowIso(), dirty: 1 });
+  requestSync(400);
+}
+
+async function currentCategories(userId: string): Promise<string[]> {
+  const s = await db().settings.get(userId);
+  return s?.categories?.length ? [...s.categories] : [...DEFAULT_CATEGORIES];
+}
+
+/** Adds a category. Returns its cleaned name, or null if empty. */
+export async function addCategory(userId: string, name: string): Promise<string | null> {
+  const n = cleanCategory(name);
+  if (!n) return null;
+  const list = await currentCategories(userId);
+  const existing = list.find((c) => c.toLowerCase() === n.toLowerCase());
+  if (existing) return existing;
+  await saveCategories(userId, [...list, n]);
+  return n;
+}
+
+/** Renames a category and moves every piece in it to the new name. */
+export async function renameCategory(userId: string, from: string, to: string): Promise<string | null> {
+  const n = cleanCategory(to);
+  if (!n || n === from) return n || null;
+  const list = await currentCategories(userId);
+  const clash = list.find((c) => c !== from && c.toLowerCase() === n.toLowerCase());
+  const target = clash ?? n;
+  const next = clash ? list.filter((c) => c !== from) : list.map((c) => (c === from ? n : c));
+  if (!next.includes(target)) next.push(target);
+  await moveDocs(userId, from, target);
+  await saveCategories(userId, next);
+  return target;
+}
+
+/** Deletes a category. Its pieces move to `moveTo` (they are never deleted). */
+export async function deleteCategory(userId: string, name: string, moveTo: string) {
+  const list = (await currentCategories(userId)).filter((c) => c !== name);
+  const target = moveTo && moveTo !== name ? moveTo : list[0] ?? DEFAULT_CATEGORY;
+  if (!list.includes(target)) list.unshift(target);
+  await moveDocs(userId, name, target);
+  await saveCategories(userId, list);
+}
+
+async function moveDocs(userId: string, from: string, to: string) {
+  const now = nowIso();
+  await db()
+    .documents.where("user_id")
+    .equals(userId)
+    .filter((d) => (d.category || DEFAULT_CATEGORY) === from)
+    .modify({ category: to, updated_at: now, dirty: 1 });
+  requestSync();
 }

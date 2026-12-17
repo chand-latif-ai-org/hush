@@ -11,6 +11,7 @@ create table if not exists public.documents (
   title_is_manual boolean not null default false,
   content text not null default '',
   tags text[] not null default '{}',
+  category text not null default 'Writing',
   status text not null default 'draft' check (status in ('idea', 'draft', 'finished')),
   pinned boolean not null default false,
   is_locked boolean not null default false,
@@ -62,6 +63,7 @@ create table if not exists public.user_settings (
   line_width integer not null default 68,
   daily_word_goal integer not null default 500,
   signature text not null default '',
+  categories text[] not null default '{Writing,Notes}',
   pin_hash text,
   pin_salt text,
   updated_at timestamptz not null default now()
@@ -173,3 +175,9 @@ begin
   exception when duplicate_object then null;
   end;
 end $$;
+
+-- ---------------------------------------------------------------
+-- Categories (added Dec 2026). Safe to re-run on an existing database.
+-- ---------------------------------------------------------------
+alter table public.documents add column if not exists category text not null default 'Writing';
+alter table public.user_settings add column if not exists categories text[] not null default '{Writing,Notes}';

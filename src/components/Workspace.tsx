@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { db } from "@/lib/db";
-import { createDoc, getLastOpened, purgeDoc, setLastOpened } from "@/lib/store";
+import { createDoc, getLastOpened, purgeDoc, setLastOpened, updateDoc } from "@/lib/store";
 import { useApp } from "./AppProvider";
 import { Library } from "./Library";
 import { DocumentView } from "./DocumentView";
@@ -49,6 +49,8 @@ export function Workspace() {
   const [sidebar, setSidebar] = usePref("hush-sidebar", true);
   const [focusMode, setFocusMode] = usePref<FocusMode>("hush-focus", "off");
   const [typewriter, setTypewriter] = usePref("hush-typewriter", false);
+  /** Category the library is showing; "all" means every category. New pieces go here. */
+  const [category, setCategory] = usePref<string>("hush-category", "all");
   const search = useRef<HTMLInputElement>(null);
   const prevDoc = useRef<string | null>(null);
 
@@ -68,12 +70,13 @@ export function Workspace() {
   const newDoc = useCallback(async () => {
     if (!user) return;
     if (docId && (await isEmptyDoc(docId))) {
+      if (category !== "all") await updateDoc(docId, { category });
       setMobileView("editor");
       return; // already looking at a blank page
     }
-    const d = await createDoc(user.id);
+    const d = await createDoc(user.id, "", category === "all" ? undefined : category);
     open(d.id);
-  }, [user, docId, open]);
+  }, [user, docId, open, category]);
 
   // Open straight into the last edited document (or a blank one).
   useEffect(() => {
@@ -154,7 +157,7 @@ export function Workspace() {
       <div className="h-dvh">
         {mobileView === "library" ? (
           <div className="relative h-full" style={{ paddingTop: "env(safe-area-inset-top)" }}>
-            <Library ref={search} userId={user.id} currentId={docId} onOpen={open} onNew={newDoc} mobile />
+            <Library ref={search} userId={user.id} currentId={docId} onOpen={open} onNew={newDoc} category={category} setCategory={setCategory} mobile />
             <button
               onClick={newDoc}
               aria-label="New document"
@@ -179,7 +182,7 @@ export function Workspace() {
         inert={!sidebar ? true : undefined}
       >
         <div className="h-full w-[320px]">
-          <Library ref={search} userId={user.id} currentId={docId} onOpen={open} onNew={newDoc} onClose={() => setSidebar(false)} />
+          <Library ref={search} userId={user.id} currentId={docId} onOpen={open} onNew={newDoc} category={category} setCategory={setCategory} onClose={() => setSidebar(false)} />
         </div>
       </aside>
       <main className="min-w-0 flex-1">{view}</main>
