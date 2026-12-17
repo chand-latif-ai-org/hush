@@ -40,7 +40,6 @@ export function useCategories(userId: string): string[] {
 const STATUS_CHIPS: { value: Status | "all"; label: string }[] = [
   { value: "all", label: "All" },
   { value: "idea", label: "Ideas" },
-  { value: "draft", label: "Drafts" },
   { value: "finished", label: "Finished" },
 ];
 
@@ -283,7 +282,7 @@ function DocRow({
           <span>{fmtDate(d.updated_at)}</span>
           <span>· {d.word_count.toLocaleString()} words</span>
           {showCategory && <span className="chip">{catOf(d)}</span>}
-          <span className={`chip badge-${d.status}`}>{d.status}</span>
+          {d.status !== "draft" && <span className={`chip badge-${d.status}`}>{d.status}</span>}
           {d.tags.slice(0, 3).map((t) => (
             <span key={t}>#{t}</span>
           ))}

@@ -467,13 +467,13 @@ function DocMenu({
           </label>
           <div className="space-y-1">
             <span className="label">Status</span>
-            <div className="flex gap-1" role="radiogroup" aria-label="Status">
-              {(["idea", "draft", "finished"] as Status[]).map((s) => (
+            {/* "draft" is the plain no-status state; tapping the active button clears it. */}
+            <div className="flex gap-1" role="group" aria-label="Status">
+              {(["idea", "finished"] as Status[]).map((s) => (
                 <button
                   key={s}
-                  role="radio"
-                  aria-checked={doc.status === s}
-                  onClick={() => updateDoc(doc.id, { status: s })}
+                  aria-pressed={doc.status === s}
+                  onClick={() => updateDoc(doc.id, { status: doc.status === s ? "draft" : s })}
                   className={`btn flex-1 justify-center capitalize border ${doc.status === s ? "border-[var(--accent)] text-[var(--accent)]" : "border-[var(--line)]"}`}
                 >
                   {s}
