@@ -1,0 +1,8 @@
+node_modules
+.next
+.env*.local
+public/sw.js
+public/sw.js.map
+public/swe-worker*
+*.tsbuildinfo
+next-env.d.ts

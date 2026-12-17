@@ -1,0 +1,188 @@
+"use client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { db } from "@/lib/db";
+import { createDoc, getLastOpened, purgeDoc, setLastOpened } from "@/lib/store";
+import { useApp } from "./AppProvider";
+import { Library } from "./Library";
+import { DocumentView } from "./DocumentView";
+import type { FocusMode } from "./Editor";
+import { Icon } from "./Sheet";
+
+function useMedia(q: string) {
+  const [m, setM] = useState<boolean | null>(null);
+  useEffect(() => {
+    const mq = matchMedia(q);
+    setM(mq.matches);
+    const on = () => setM(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, [q]);
+  return m;
+}
+
+function usePref<T>(key: string, initial: T): [T, (v: T) => void] {
+  const [v, setV] = useState<T>(initial);
+  useEffect(() => {
+    const raw = localStorage.getItem(key);
+    if (raw !== null) setV(JSON.parse(raw));
+  }, [key]);
+  const set = useCallback(
+    (nv: T) => {
+      setV(nv);
+      localStorage.setItem(key, JSON.stringify(nv));
+    },
+    [key],
+  );
+  return [v, set];
+}
+
+async function isEmptyDoc(id: string) {
+  const d = await db().documents.get(id);
+  return !!d && !d.is_locked && !d.content.trim() && !d.title_is_manual && d.tags.length === 0;
+}
+
+export function Workspace() {
+  const { user } = useApp();
+  const desktop = useMedia("(min-width: 900px)");
+  const [docId, setDocId] = useState<string | null>(null);
+  const [mobileView, setMobileView] = useState<"library" | "editor">("editor");
+  const [sidebar, setSidebar] = usePref("hush-sidebar", true);
+  const [focusMode, setFocusMode] = usePref<FocusMode>("hush-focus", "off");
+  const [typewriter, setTypewriter] = usePref("hush-typewriter", false);
+  const search = useRef<HTMLInputElement>(null);
+  const prevDoc = useRef<string | null>(null);
+
+  const open = useCallback(
+    (id: string) => {
+      if (!user) return;
+      setDocId(id);
+      setMobileView("editor");
+      void setLastOpened(user.id, id);
+      const url = new URL(window.location.href);
+      url.searchParams.set("d", id);
+      window.history.replaceState(null, "", url);
+    },
+    [user],
+  );
+
+  const newDoc = useCallback(async () => {
+    if (!user) return;
+    if (docId && (await isEmptyDoc(docId))) {
+      setMobileView("editor");
+      return; // already looking at a blank page
+    }
+    const d = await createDoc(user.id);
+    open(d.id);
+  }, [user, docId, open]);
+
+  // Open straight into the last edited document (or a blank one).
+  useEffect(() => {
+    if (!user || docId) return;
+    (async () => {
+      const fromUrl = new URL(window.location.href).searchParams.get("d");
+      const candidates = [fromUrl, await getLastOpened(user.id)].filter(Boolean) as string[];
+      for (const id of candidates) {
+        const d = await db().documents.get(id);
+        if (d && d.user_id === user.id && !d.deleted_at) return open(id);
+      }
+      const newest = (await db().documents.where("user_id").equals(user.id).filter((d) => !d.deleted_at).toArray()).sort((a, b) =>
+        b.updated_at.localeCompare(a.updated_at),
+      )[0];
+      if (newest) return open(newest.id);
+      const d = await createDoc(user.id);
+      open(d.id);
+    })();
+  }, [user, docId, open]);
+
+  // Throw away blank documents you opened and left without writing.
+  useEffect(() => {
+    const prev = prevDoc.current;
+    prevDoc.current = docId;
+    if (prev && prev !== docId) {
+      setTimeout(async () => {
+        if (await isEmptyDoc(prev)) await purgeDoc(prev);
+      }, 1500);
+    }
+  }, [docId]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const k = e.key.toLowerCase();
+      if (k === "n" && !e.shiftKey) {
+        e.preventDefault();
+        void newDoc();
+      } else if (k === "k") {
+        e.preventDefault();
+        if (desktop) setSidebar(true);
+        else setMobileView("library");
+        setTimeout(() => search.current?.focus(), 30);
+      } else if (k === "f" && e.shiftKey) {
+        e.preventDefault();
+        setFocusMode(focusMode === "off" ? "sentence" : focusMode === "sentence" ? "paragraph" : "off");
+      } else if (e.key === "\\") {
+        e.preventDefault();
+        setSidebar(!sidebar);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [newDoc, desktop, sidebar, setSidebar, focusMode, setFocusMode]);
+
+  if (!user || desktop === null) return <div className="h-dvh" aria-busy="true" />;
+
+  const view = docId && (
+    <DocumentView
+      userId={user.id}
+      docId={docId}
+      mobile={!desktop}
+      sidebarOpen={sidebar}
+      onToggleSidebar={() => setSidebar(!sidebar)}
+      onBack={() => (desktop ? setDocId(null) : setMobileView("library"))}
+      onNew={newDoc}
+      focusMode={focusMode}
+      setFocusMode={setFocusMode}
+      typewriter={typewriter}
+      setTypewriter={setTypewriter}
+    />
+  );
+
+  if (!desktop) {
+    return (
+      <div className="h-dvh">
+        {mobileView === "library" ? (
+          <div className="relative h-full" style={{ paddingTop: "env(safe-area-inset-top)" }}>
+            <Library ref={search} userId={user.id} currentId={docId} onOpen={open} onNew={newDoc} mobile />
+            <button
+              onClick={newDoc}
+              aria-label="New document"
+              className="fixed right-5 z-20 grid h-14 w-14 place-items-center rounded-full bg-[var(--accent)] text-[var(--accent-fg)] shadow-lg"
+              style={{ bottom: "max(1.25rem, calc(env(safe-area-inset-bottom) + 1rem))" }}
+            >
+              <Icon name="plus" size={24} />
+            </button>
+          </div>
+        ) : (
+          view
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-dvh">
+      <aside
+        className={`shrink-0 overflow-hidden border-r border-[var(--line)] bg-[var(--surface)]/40 transition-[width] duration-300 ${sidebar ? "w-[320px]" : "w-0 border-r-0"}`}
+        aria-hidden={!sidebar}
+        inert={!sidebar ? true : undefined}
+      >
+        <div className="h-full w-[320px]">
+          <Library ref={search} userId={user.id} currentId={docId} onOpen={open} onNew={newDoc} onClose={() => setSidebar(false)} />
+        </div>
+      </aside>
+      <main className="min-w-0 flex-1">{view}</main>
+    </div>
+  );
+}
