@@ -1,35 +1,70 @@
 "use client";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { APP_NAME } from "@/lib/config";
 
+type Mode = "password" | "link";
+
 export default function Login() {
+  const router = useRouter();
+  const [mode, setMode] = useState<Mode>("password");
+  const [creating, setCreating] = useState(false);
   const [email, setEmail] = useState("");
-  const [sent, setSent] = useState(false);
-  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const redirectTo = typeof window !== "undefined" ? `${window.location.origin}/auth/callback` : undefined;
 
+  function reset() {
+    setError(null);
+    setNotice(null);
+  }
+
+  async function withPassword(e: React.FormEvent) {
+    e.preventDefault();
+    reset();
+    setBusy(true);
+    const sb = supabase().auth;
+    if (creating) {
+      const { data, error } = await sb.signUp({ email, password, options: { emailRedirectTo: redirectTo } });
+      setBusy(false);
+      if (error) return setError(error.message);
+      if (data.session) return router.replace("/");
+      setNotice(`Check ${email} and tap the link to confirm your account. Then sign in here with your password.`);
+      setCreating(false);
+    } else {
+      const { error } = await sb.signInWithPassword({ email, password });
+      setBusy(false);
+      if (error) return setError(error.message);
+      router.replace("/");
+    }
+  }
+
   async function sendLink(e: React.FormEvent) {
     e.preventDefault();
+    reset();
     setBusy(true);
-    setError(null);
     const { error } = await supabase().auth.signInWithOtp({ email, options: { emailRedirectTo: redirectTo } });
     setBusy(false);
     if (error) setError(error.message);
-    else setSent(true);
+    else setNotice(`Check ${email} and tap the sign-in link. It opens ${APP_NAME} in your browser.`);
   }
 
-  async function verifyCode(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    const { error } = await supabase().auth.verifyOtp({ email, token: code.trim(), type: "email" });
-    setBusy(false);
-    if (error) setError(error.message);
-  }
+  const tab = (m: Mode, label: string) => (
+    <button
+      type="button"
+      onClick={() => {
+        setMode(m);
+        reset();
+      }}
+      className={`flex-1 rounded-md py-1.5 text-sm ${mode === m ? "bg-[var(--surface-2)] text-[var(--fg)]" : "text-[var(--muted)]"}`}
+    >
+      {label}
+    </button>
+  );
 
   return (
     <main className="min-h-dvh grid place-items-center px-6">
@@ -41,7 +76,52 @@ export default function Login() {
           <p className="text-[var(--muted)]">A calm place to write.</p>
         </div>
 
-        {!sent ? (
+        <div className="flex gap-1 rounded-lg border border-[var(--line)] p-1">
+          {tab("password", "Password")}
+          {tab("link", "Email link")}
+        </div>
+
+        {mode === "password" ? (
+          <form onSubmit={withPassword} className="space-y-3">
+            <label className="block space-y-1.5">
+              <span className="text-sm text-[var(--muted)]">Email</span>
+              <input
+                className="input"
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+              />
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-sm text-[var(--muted)]">Password</span>
+              <input
+                className="input"
+                type="password"
+                required
+                minLength={6}
+                autoComplete={creating ? "new-password" : "current-password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </label>
+            <button className="btn btn-primary w-full justify-center py-2.5" disabled={busy}>
+              {busy ? "One moment…" : creating ? "Create account" : "Sign in"}
+            </button>
+            <button
+              type="button"
+              className="btn w-full justify-center text-[var(--muted)]"
+              onClick={() => {
+                setCreating(!creating);
+                reset();
+              }}
+            >
+              {creating ? "Already have an account? Sign in" : "New here? Create an account"}
+            </button>
+          </form>
+        ) : (
           <form onSubmit={sendLink} className="space-y-3">
             <label className="block space-y-1.5">
               <span className="text-sm text-[var(--muted)]">Email</span>
@@ -59,29 +139,9 @@ export default function Login() {
               {busy ? "Sending…" : "Email me a sign-in link"}
             </button>
           </form>
-        ) : (
-          <form onSubmit={verifyCode} className="space-y-3">
-            <p className="text-sm text-[var(--muted)]">
-              Check <strong className="text-[var(--fg)]">{email}</strong>. Tap the link, or type the code from the email
-              here (handy when the app is installed on your home screen).
-            </p>
-            <input
-              className="input text-center tracking-[0.4em]"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              placeholder="123456"
-            />
-            <button className="btn btn-primary w-full justify-center py-2.5" disabled={busy || code.trim().length < 6}>
-              Sign in with code
-            </button>
-            <button type="button" className="btn w-full justify-center" onClick={() => setSent(false)}>
-              Use another email
-            </button>
-          </form>
         )}
 
+        {notice && <p className="text-sm text-[var(--muted)] text-center">{notice}</p>}
         {error && (
           <p role="alert" className="text-sm text-[var(--danger)] text-center">
             {error}
