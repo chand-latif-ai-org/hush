@@ -6,6 +6,7 @@ import { isEncrypted } from "@/lib/crypto";
 import { decryptDoc } from "@/lib/locking";
 import { pullVersions } from "@/lib/sync";
 import { Sheet } from "./Sheet";
+import { stripDim } from "@/lib/text";
 
 const REASON: Record<Version["reason"], string> = {
   auto: "Auto",
@@ -88,7 +89,7 @@ export function HistoryPanel({
               className="max-h-[40dvh] sm:max-h-[52dvh] overflow-y-auto whitespace-pre-wrap rounded-xl bg-[var(--surface)] p-4 text-sm leading-relaxed"
               style={{ fontFamily: "var(--writing-font)" }}
             >
-              {preview}
+              {stripDim(preview)}
             </pre>
             <div className="flex justify-end">
               <button

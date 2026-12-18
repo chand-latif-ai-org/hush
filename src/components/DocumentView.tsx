@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, DEFAULT_CATEGORY, type Doc, type Status } from "@/lib/db";
 import { saveText, snapshot, trashDoc, updateDoc } from "@/lib/store";
-import { countChars, countWords, readingMinutes } from "@/lib/text";
+import { countChars, countWords, readingMinutes, stripDim } from "@/lib/text";
 import { encryptText } from "@/lib/crypto";
 import { getKey, isUnlocked, onLockChange, relock, unlock } from "@/lib/lock";
 import { decryptDoc, lockDoc, unlockDocPermanently } from "@/lib/locking";
@@ -168,7 +168,7 @@ function Writing(p: Props & { doc: Doc }) {
 
   const onStats = useCallback((text: string) => {
     if (statsTimer.current) clearTimeout(statsTimer.current);
-    const run = () => setStats({ words: countWords(text), chars: countChars(text) });
+    const run = () => setStats({ words: countWords(text), chars: countChars(stripDim(text)) });
     // Small documents update instantly; long ones a moment later so typing stays smooth.
     if (text.length < 40_000) run();
     else statsTimer.current = setTimeout(run, 250);
@@ -300,10 +300,10 @@ function Writing(p: Props & { doc: Doc }) {
             flash("Version saved");
           },
           history: () => setHistory(true),
-          copyAll: async () => flash((await copyText(text())) ? "Copied" : "Couldn't copy"),
-          md: () => downloadText(text(), doc.title, "md"),
-          txt: () => downloadText(text(), doc.title, "txt"),
-          pdf: () => exportPdf(text(), doc.title),
+          copyAll: async () => flash((await copyText(stripDim(text()))) ? "Copied" : "Couldn't copy"),
+          md: () => downloadText(stripDim(text()), doc.title, "md"),
+          txt: () => downloadText(stripDim(text()), doc.title, "txt"),
+          pdf: () => exportPdf(stripDim(text()), doc.title),
           caption: () => setCaption(true),
           slides: () => setSlides(true),
           lock: async () => {

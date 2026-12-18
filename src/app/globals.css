@@ -138,3 +138,16 @@ body { min-height: 100dvh; }
 @media print {
   .no-print { display: none !important; }
 }
+
+/* Dimmed text (selected and dimmed by hand). Stays dim in focus mode too. */
+.cm-content .cm-dimmed, .cm-content .cm-dimmed *,
+.focus-on .cm-focus-active .cm-dimmed, .focus-on .cm-focus-active .cm-dimmed *,
+.focus-on .cm-dimmed .cm-focus-active, .focus-on .cm-dimmed .cm-focus-active * { color: var(--dim) !important; transition: color 200ms ease; }
+.dim-pill {
+  position: fixed; z-index: 40; display: inline-flex; align-items: center; gap: .35rem;
+  padding: .4rem .75rem; border-radius: 999px; font-size: .82rem; font-family: Inter Variable, system-ui, sans-serif;
+  background: var(--surface); color: var(--fg); border: 1px solid var(--line);
+  box-shadow: 0 6px 20px rgb(0 0 0 / .18); animation: dim-pill-in 120ms ease-out;
+}
+.dim-pill:hover { background: var(--surface-2); }
+@keyframes dim-pill-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }

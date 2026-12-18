@@ -5,7 +5,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db, DEFAULT_CATEGORIES, DEFAULT_CATEGORY, type Doc, type Status } from "@/lib/db";
 import { addCategory, deleteCategory, purgeDoc, renameCategory, restoreDoc, sortDocs, updateDoc } from "@/lib/store";
 import { useApp } from "./AppProvider";
-import { previewOf } from "@/lib/text";
+import { previewOf, stripDim } from "@/lib/text";
 import { Icon, Sheet } from "./Sheet";
 import { SyncIndicator } from "./SyncIndicator";
 import { StreakSummary } from "./Streaks";
@@ -79,7 +79,7 @@ export const Library = forwardRef<HTMLInputElement, Props>(function Library(
       if (needle) {
         const inTitle = d.title.toLowerCase().includes(needle);
         // Locked documents: only their title is searchable.
-        const inBody = !d.is_locked && d.content.toLowerCase().includes(needle);
+        const inBody = !d.is_locked && stripDim(d.content).toLowerCase().includes(needle);
         if (!inTitle && !inBody) return false;
       }
       return true;

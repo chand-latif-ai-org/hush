@@ -1,6 +1,7 @@
 "use client";
 import { marked } from "marked";
 import type { Doc } from "./db";
+import { stripDim } from "./text";
 
 export function safeFileName(title: string): string {
   const base = (title || "Untitled").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim();
@@ -82,7 +83,7 @@ export async function exportAllZip(docs: Doc[]) {
     used.add(name.toLowerCase());
     const body = d.is_locked
       ? `This document is locked. Unlock it in the app and export it on its own to get its text.\n`
-      : d.content;
+      : stripDim(d.content);
     const front = `---\ntitle: ${JSON.stringify(d.title)}\nstatus: ${d.status}\ntags: [${d.tags.map((t) => JSON.stringify(t)).join(", ")}]\ncreated: ${d.created_at}\nupdated: ${d.updated_at}\n---\n\n`;
     zip.file(`${name}.md`, front + body);
   }
