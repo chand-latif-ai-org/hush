@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { db } from "@/lib/db";
-import { createDoc, getLastOpened, purgeDoc, setLastOpened, updateDoc } from "@/lib/store";
+import { createDoc, purgeDoc, setLastOpened, updateDoc } from "@/lib/store";
 import { useApp } from "./AppProvider";
 import { Library } from "./Library";
 import { DocumentView } from "./DocumentView";
@@ -36,6 +36,13 @@ function usePref<T>(key: string, initial: T): [T, (v: T) => void] {
   return [v, set];
 }
 
+function clearDocParam() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("d")) return;
+  url.searchParams.delete("d");
+  window.history.replaceState(null, "", url);
+}
+
 async function isEmptyDoc(id: string) {
   const d = await db().documents.get(id);
   return !!d && !d.is_locked && !d.content.trim() && !d.title_is_manual && d.tags.length === 0;
@@ -45,7 +52,7 @@ export function Workspace() {
   const { user } = useApp();
   const desktop = useMedia("(min-width: 900px)");
   const [docId, setDocId] = useState<string | null>(null);
-  const [mobileView, setMobileView] = useState<"library" | "editor">("editor");
+  const [mobileView, setMobileView] = useState<"library" | "editor">("library");
   const [sidebar, setSidebar] = usePref("hush-sidebar", true);
   const [focusMode, setFocusMode] = usePref<FocusMode>("hush-focus", "off");
   const [typewriter, setTypewriter] = usePref("hush-typewriter", false);
@@ -78,24 +85,27 @@ export function Workspace() {
     open(d.id);
   }, [user, docId, open, category]);
 
-  // Open straight into the last edited document (or a blank one).
+  // Start on the documents list. Only a direct link to a piece (?d=<id>) opens it.
+  const started = useRef(false);
   useEffect(() => {
-    if (!user || docId) return;
+    if (!user || started.current) return;
+    started.current = true;
+    setSidebar(true);
     (async () => {
       const fromUrl = new URL(window.location.href).searchParams.get("d");
-      const candidates = [fromUrl, await getLastOpened(user.id)].filter(Boolean) as string[];
-      for (const id of candidates) {
-        const d = await db().documents.get(id);
-        if (d && d.user_id === user.id && !d.deleted_at) return open(id);
-      }
-      const newest = (await db().documents.where("user_id").equals(user.id).filter((d) => !d.deleted_at).toArray()).sort((a, b) =>
-        b.updated_at.localeCompare(a.updated_at),
-      )[0];
-      if (newest) return open(newest.id);
-      const d = await createDoc(user.id);
-      open(d.id);
+      if (!fromUrl) return;
+      const d = await db().documents.get(fromUrl);
+      if (d && d.user_id === user.id && !d.deleted_at) open(fromUrl);
+      else clearDocParam();
     })();
-  }, [user, docId, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, open]);
+
+  const closeDoc = useCallback(() => {
+    clearDocParam();
+    if (desktop) setDocId(null);
+    else setMobileView("library");
+  }, [desktop]);
 
   // Throw away blank documents you opened and left without writing.
   useEffect(() => {
@@ -143,7 +153,7 @@ export function Workspace() {
       mobile={!desktop}
       sidebarOpen={sidebar}
       onToggleSidebar={() => setSidebar(!sidebar)}
-      onBack={() => (desktop ? setDocId(null) : setMobileView("library"))}
+      onBack={closeDoc}
       onNew={newDoc}
       focusMode={focusMode}
       setFocusMode={setFocusMode}
@@ -185,7 +195,23 @@ export function Workspace() {
           <Library ref={search} userId={user.id} currentId={docId} onOpen={open} onNew={newDoc} category={category} setCategory={setCategory} onClose={() => setSidebar(false)} />
         </div>
       </aside>
-      <main className="min-w-0 flex-1">{view}</main>
+      <main className="min-w-0 flex-1">
+        {view || (
+          <div className="relative grid h-full place-items-center p-8 text-center">
+            {!sidebar && (
+              <button className="btn-icon absolute left-2 top-2" onClick={() => setSidebar(true)} aria-label="Show library (Ctrl or Cmd + \)">
+                <Icon name="sidebar" />
+              </button>
+            )}
+            <div className="space-y-3 text-[var(--muted)]">
+              <p>Pick a piece from the list, or start a new one.</p>
+              <button className="btn btn-primary" onClick={newDoc}>
+                <Icon name="plus" /> New piece
+              </button>
+            </div>
+          </div>
+        )}
+      </main>
     </div>
   );
 }
