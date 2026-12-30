@@ -53,26 +53,54 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (u) localStorage.setItem("hush-user", JSON.stringify(u));
       else localStorage.removeItem("hush-user");
     };
-    // getSession reads localStorage, so this works offline.
+    // Open straight away as the last signed-in user. getSession can wait up to ~30 seconds offline
+    // (it retries refreshing an expired token), and waiting for it left a blank screen.
+    const last = cached();
+    if (last) {
+      setUser(last);
+      setChecked(true);
+    }
+    let settled = false;
+    const finish = () => {
+      settled = true;
+      setChecked(true);
+    };
+    // With no remembered user, don't wait forever either: show sign-in after a few seconds.
+    const giveUp = setTimeout(() => {
+      if (!settled) finish();
+    }, 4000);
     sb.auth
       .getSession()
-      .then(({ data }) => {
+      .then(({ data, error }) => {
         const u = data.session?.user;
-        // Offline with an expired token: keep writing as the last signed-in user; sync resumes once online.
-        const next = u ? { id: u.id, email: u.email ?? null } : navigator.onLine ? null : cached();
-        if (u) remember(next);
-        setUser(next);
+        if (u) {
+          const next = { id: u.id, email: u.email ?? null };
+          remember(next);
+          setUser((prev) => (prev?.id === next.id ? prev : next));
+        } else if (!error && navigator.onLine) {
+          // Online and the server says there's no session: signed out for real.
+          remember(null);
+          setUser(null);
+        }
+        // Otherwise (offline, or the refresh failed on the network) keep writing as the last user.
       })
-      .catch(() => setUser(cached()))
-      .finally(() => setChecked(true));
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(giveUp);
+        finish();
+      });
     const { data: sub } = sb.auth.onAuthStateChange((event, session) => {
       const u = session?.user;
-      if (!u && !navigator.onLine && event !== "SIGNED_OUT") return;
+      // A missing session only signs you out when Supabase says so; offline or a failed refresh keeps you in.
+      if (!u && event !== "SIGNED_OUT") return;
       if (u) remember({ id: u.id, email: u.email ?? null });
       if (event === "SIGNED_OUT") remember(null);
       setUser((prev) => (u ? (prev?.id === u.id ? prev : { id: u.id, email: u.email ?? null }) : null));
     });
-    return () => sub.subscription.unsubscribe();
+    return () => {
+      clearTimeout(giveUp);
+      sub.subscription.unsubscribe();
+    };
   }, []);
 
   // Route guard
